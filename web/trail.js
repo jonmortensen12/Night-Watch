@@ -7,11 +7,14 @@
    by the phone's sensors; the TV looks over the wagon from behind and
    above, so left on the TV is left in the room.
 
-   The wagon never moves: the West goes past it. Everything that belongs to
-   the ground - rocks, cactus, canyon walls, mine timbers, the bridge - is a
-   strip of scenery that scrolls towards the back and wraps round, at the
-   wagon's speed, so a bandit's rock (which the simulation moves the same
-   way) stays put on the ground.
+   The wagon never moves: the West goes past it. Each stage's land is a
+   piece that joins up with itself (west.js), scrolled towards the back and
+   sent round again at the wagon's speed, so a bandit's rock (which the
+   simulation moves the same way) stays put on the ground.
+
+   The land, the wagon, the guns, the birds and the people come from Blender
+   (west.js, cowboys.js). Until they have loaded, and if they never do, the
+   plain home-made ones here are drawn instead.
 
    Fed snapshots from wsim.js through the host; foes are drawn where the
    last snapshot put them plus their velocity times its age, eased.
@@ -19,14 +22,10 @@
    No blood: a bandit who is shot loses his hat in a puff of dust. */
 import {powered, adaptDpr} from './power.js';
 import * as THREE from 'three';
-import {EffectComposer} from './lib/postprocessing/EffectComposer.js';
-import {RenderPass} from './lib/postprocessing/RenderPass.js';
-import {UnrealBloomPass} from './lib/postprocessing/UnrealBloomPass.js';
-import {OutputPass} from './lib/postprocessing/OutputPass.js';
-import {Particles, Beam, glowTex, canvasTex, textSprite, hot} from './world.js';
+import {Particles, Beam, glowTex, canvasTex, hot} from './world.js';
 import {ENEMIES, ENEMY_LIST, STATES, STAGES, SPEED, EYE, BED, WAGON, COLORS, GUN, GUNS, centre} from './wsim.js';
-import * as M from './models.js';
-import {makeCowboy, holdInHand} from './cowboys.js';
+import * as West from './west.js';
+import {makeCowboy, makeHorse, holdInHand, HORSES} from './cowboys.js';
 
 /* Poses for the cowboys (cowboys.js): bone rotations set after the mixer.
    Both hands up on a rope - held in the hands, above the head, never
@@ -36,64 +35,9 @@ const AIM = pitch => ({UpperArmR: [1.45 - (pitch || 0), 0, 0], LowerArmR: [0, 0,
 const SEAT = 0.55;       // a seated cowboy's seat, above his feet
 const COWBOY_H = 1.75;
 
-/* Quaternius's CC0 models (web/models/, ASSETS.md), once loaded: name ->
-   loaded model. Until then (or if one fails) everything is drawn the
-   home-made way below, so the game never waits on them. */
-const MODEL_NAMES = ['Horse', 'Horse_White', 'Revolver', 'Shotgun', 'Cactus_1', 'Cactus_2', 'Cactus_3', 'Cactus_4', 'Cactus_5',
-  'Rock_1', 'Rock_2', 'Rock_3', 'Rock_4', 'Rock_5', 'Rock_6', 'Rock_7', 'DeadTree_1', 'DeadTree_2', 'Bush',
-  'Barrel', 'Crate', 'Bones', 'Skull', 'TreeStump', 'WoodLog'];
-const MOD = {};
-let modelsAsked = null;
-function askModels(){
-  if(!modelsAsked) modelsAsked = M.preload(MODEL_NAMES).then(list => { MODEL_NAMES.forEach((n, i) => { if(list[i]) MOD[n] = list[i]; }); return MOD; });
-  return modelsAsked;
-}
-const pickOf = names => { const have = names.filter(n => MOD[n]); return have.length ? MOD[have[Math.floor(Math.random() * have.length)]] : null; };
-const ROCKS = ['Rock_1', 'Rock_2', 'Rock_3', 'Rock_4', 'Rock_5', 'Rock_6', 'Rock_7'];
-/* the nature pack's rocks are grey granite: here they are red sandstone */
-const SANDSTONE = new THREE.Color(0xc8774a);
-function sandstone(obj, tint){
-  M.ownMaterials(obj);
-  for(const mt of M.materials(obj)) if(mt.color) mt.color.copy(tint || SANDSTONE);
-  return obj;
-}
-/* A Quaternius horse, galloping. It faces +z in the file (glTF's way); here everything faces -z. */
 const HORSE_H = 1.7, HORSE_BACK = 1.15;
-function modelHorse(kind){
-  const m = kind === 'white' ? MOD.Horse_White : MOD.Horse;
-  if(!m) return null;
-  const h = M.makeNow(m, {height: HORSE_H, rotY: Math.PI});
-  if(kind === 'dark' || kind === 'pale'){
-    M.ownMaterials(h);
-    for(const mt of M.materials(h)) if(mt.color && /Main|Hair/.test(mt.name)) mt.color.multiplyScalar(kind === 'dark' ? 0.32 : 1.6);
-  }
-  h.userData.play('Gallop', 1.1);
-  h.userData.mixer.update(Math.random() * 2);
-  h.userData.flash = M.materials(h).filter(mt => mt.emissive);
-  return h;
-}
-/* A rock of the size asked for, whatever shape the file's rock is. */
-function boulder(m, w, h, d){
-  const o = sandstone(M.makeNow(m, {height: h}));
-  o.updateMatrixWorld(true);
-  const b = new THREE.Box3().setFromObject(o), sz = b.getSize(new THREE.Vector3());
-  o.scale.set(w / sz.x, 1, d / sz.z);
-  return o;
-}
-/* The revolver and the sawed-off from Quaternius's survival pack: barrel
-   along +x in the file. */
-function modelRevolver(len, name){
-  if(!MOD[name || 'Revolver']) return null;
-  const g = M.makeNow(MOD[name || 'Revolver'], {width: len, rotY: Math.PI / 2});
-  g.updateMatrixWorld(true);
-  const b = new THREE.Box3().setFromObject(g);
-  g.position.y = -(b.min.y + b.max.y) / 2;
-  g.userData.muzzle = new THREE.Vector3(0, g.position.y + b.max.y - (b.max.y - b.min.y) * 0.18, b.min.z);
-  g.userData.cyl = new THREE.Object3D();
-  return g;
-}
-
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _gunHome = new THREE.Vector3(0.17, -0.17, -0.34);
+const _smoke = new THREE.Color(0.75, 0.72, 0.68), _white = new THREE.Color(1, 1, 1);
 const ST = n => STATES[n] || 'ride';
 
 /* ---------- materials and shapes ---------- */
@@ -159,18 +103,6 @@ function trailTex(){
     g.fillStyle = edge; g.fillRect(0, 0, s, s);
   });
 }
-function strataTex(){
-  // canyon rock in bands
-  return tex(256, (g, s) => {
-    for(let y = 0; y < s; y += 2){
-      const k = Math.sin(y * 0.11) * 0.5 + Math.sin(y * 0.031 + 1) * 0.5;
-      const r = 160 + k * 40, gg = 86 + k * 26, b = 54 + k * 18;
-      g.fillStyle = `rgb(${r | 0},${gg | 0},${b | 0})`; g.fillRect(0, y, s, 2);
-    }
-    for(let i = 0; i < 3000; i++){ g.fillStyle = `rgba(${Math.random() < 0.5 ? '40,20,10' : '255,220,190'},${Math.random() * 0.12})`; g.fillRect(Math.random() * s, Math.random() * s, 2 + Math.random() * 6, 1 + Math.random() * 2); }
-    for(let i = 0; i < 40; i++){ g.strokeStyle = 'rgba(60,30,15,0.25)'; g.lineWidth = 1; g.beginPath(); const x = Math.random() * s; g.moveTo(x, 0); g.lineTo(x + (Math.random() - 0.5) * 30, s); g.stroke(); }
-  });
-}
 function plankTex(){
   return tex(256, (g, s) => {
     for(let i = 0; i < 8; i++){
@@ -201,55 +133,6 @@ function stripeTex(){
     }
   });
 }
-function crateTex(){
-  return canvasTex(128, (g, s) => {
-    g.fillStyle = '#9a6a3a'; g.fillRect(0, 0, s, s);
-    g.strokeStyle = '#5a3a1a'; g.lineWidth = 8; g.strokeRect(4, 4, s - 8, s - 8);
-    g.beginPath(); g.moveTo(8, 8); g.lineTo(s - 8, s - 8); g.stroke();
-    g.fillStyle = '#fff'; g.fillRect(s / 2 - 22, s / 2 - 8, 44, 16); g.fillRect(s / 2 - 8, s / 2 - 22, 16, 44);
-    g.fillStyle = '#d02020'; g.fillRect(s / 2 - 18, s / 2 - 5, 36, 10); g.fillRect(s / 2 - 5, s / 2 - 18, 10, 36);
-  });
-}
-function wantedTex(){
-  // a little wanted poster for the post at the trailside
-  return canvasTex(128, (g, s) => {
-    g.fillStyle = '#e6d2a0'; g.fillRect(0, 0, s, s);
-    g.fillStyle = '#3a2410'; g.font = '900 22px serif'; g.textAlign = 'center';
-    g.fillText('WANTED', s / 2, 26);
-    g.fillStyle = '#7a5a3a'; g.fillRect(34, 34, 60, 54);
-    g.fillStyle = '#3a2410'; g.font = '700 14px serif'; g.fillText('$500', s / 2, 110);
-  });
-}
-
-/* ---------- the sky: a gradient, the sun, a haze at the horizon ---------- */
-const SKY_FRAG = `
-varying vec3 vDir;
-uniform vec3 uTop, uHor, uSun, uSunCol;
-uniform float uStars;
-float h(vec3 p){ p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
-void main(){
-  vec3 d = normalize(vDir);
-  float up = clamp(d.y, -0.2, 1.0);
-  vec3 col = mix(uHor, uTop, pow(max(up, 0.0), 0.55));
-  if(up < 0.0) col = uHor * (1.0 + up * 1.5);
-  float s = max(0.0, dot(d, uSun));
-  col += uSunCol * (pow(s, 8.0) * 0.25 + pow(s, 64.0) * 0.6) + uSunCol * smoothstep(0.9993, 0.9997, s) * 4.0;
-  vec3 c = floor(d * 300.0);
-  float st = step(0.998, h(c)) * uStars * smoothstep(0.05, 0.4, up);
-  col += vec3(st);
-  gl_FragColor = vec4(col, 1.0);
-}`;
-
-/* Each stage's light, sky and ground. lap > 0 rides at dusk. */
-const SETS = {
-  flats:  {top: 0x3f86d0, hor: 0xf3d6a2, sun: [0.35, 0.62, -0.7], sunCol: 0xfff0d0, fog: 0xe9cf9e, fogD: 0.0048, ground: '#d4ad74', speck: '120,80,40', groundCol: 0xffffff, amb: 1.0},
-  canyon: {top: 0x3a78c0, hor: 0xf0b88a, sun: [0.55, 0.5, -0.65], sunCol: 0xffe2c0, fog: 0xdca37a, fogD: 0.0075, ground: '#c98a5a', speck: '110,50,25', groundCol: 0xffffff, amb: 0.95},
-  gulch:  {top: 0x7896b0, hor: 0xd6c09a, sun: [-0.4, 0.55, -0.7], sunCol: 0xfff0d8, fog: 0xc9b38f, fogD: 0.011, ground: '#b39a78', speck: '90,70,50', groundCol: 0xffffff, amb: 0.9},
-  mine:   {top: 0x0b0806, hor: 0x120c08, sun: [0, 1, 0], sunCol: 0x000000, fog: 0x0e0906, fogD: 0.045, ground: '#5a4636', speck: '30,20,10', groundCol: 0xaaaaaa, amb: 0.22},
-  gorge:  {top: 0x386cb0, hor: 0xf4c48c, sun: [-0.5, 0.35, -0.8], sunCol: 0xffd8a0, fog: 0xe2b88c, fogD: 0.004, ground: '#c49064', speck: '100,55,30', groundCol: 0xffffff, amb: 0.95},
-  pass:   {top: 0x283a78, hor: 0xff8a4a, sun: [0.1, 0.1, -1], sunCol: 0xff9a50, fog: 0xd8784c, fogD: 0.0065, ground: '#b86a48', speck: '90,35,20', groundCol: 0xffffff, amb: 0.8},
-};
-
 /* ---------- the people of the West ---------- */
 const SKIN = [0xc8946a, 0xa87250, 0xd8a880, 0x8a5a3a];
 function buildHat(color, wide){
@@ -261,14 +144,27 @@ function buildHat(color, wide){
   part(g, new THREE.CylinderGeometry(0.135, 0.135, 0.03, 14), mat(0x2a1a10), 0, 0.02, 0);
   return g;
 }
-/* the sawed-off: the model, or (until the bundle is in) the revolver */
-function buildShotgun(scale){
-  return modelRevolver(0.42 * (scale || 1), 'Shotgun') || buildRevolver(scale);
+/* a gun for somebody else's hand: 0 the revolver, 1 the sawed-off */
+function buildGun(w, scale){
+  const real = West.thing(w === 1 ? 'shotlite' : 'gunlite');
+  if(!real) return buildRevolver(scale);
+  real.scale.setScalar(scale || 1);
+  return real;
 }
-const buildGun = (w, scale) => w === 1 ? buildShotgun(scale) : buildRevolver(scale);
+/* the gun in this player's own hand, with the hand and their own sleeve */
+function myGun(w, color){
+  const g = West.thing(w === 1 ? 'shotgun' : 'revolver');
+  if(!g) return null;
+  const hand = West.thing('glove'), sleeve = West.thing('sleeve', {cloth: new THREE.Color(COLORS[color] || '#8a6a40').multiplyScalar(0.8)});
+  g.add(hand, sleeve);
+  g.traverse(o => { if(o.isMesh) o.renderOrder = -3; });
+  const P = g.userData.part;
+  g.userData.muzzle = w === 1 ? new THREE.Vector3(0, 0.056, -0.36) : new THREE.Vector3(0, 0.060, -0.23);
+  g.userData.cyl = P.cyl || null; g.userData.hammer = P.hammer || null; g.userData.barrels = P.barrels || null;
+  g.userData.sleeve = sleeve;
+  return g;
+}
 function buildRevolver(scale){
-  const real = modelRevolver(0.26 * (scale || 1));
-  if(real) return real;
   const g = new THREE.Group();
   const steel = mat(0x4a4e56, 0.45, 0.6), dark = mat(0x22242a, 0.6, 0.4), grip = mat(0x6a3a1a, 0.55);
   part(g, new THREE.CylinderGeometry(0.011, 0.011, 0.19, 10), steel, 0, 0.012, -0.12, Math.PI / 2);
@@ -362,8 +258,8 @@ function buildFoe(type, T){
   if(type === 'bandit' || type === 'thrower'){
     // his rock, and him behind it: he rises to shoot, ducks to hide
     let rock;
-    const rm = pickOf(ROCKS);
-    if(rm){ rock = boulder(rm, 2.1, 1.45, 1.3); rock.position.y = -0.08; g.add(rock); }
+    const rm = West.thing('cover' + Math.floor(Math.random() * 4), {rock: T.rockLit});
+    if(rm){ rock = rm; rock.position.y = -0.06; g.add(rock); }
     else { rock = part(g, rockGeo(1.1, 7 + Math.floor(Math.random() * 50), 0.85), T.rockMat, 0, 0.35, 0); rock.scale.set(1.25, 1, 0.9); }
     const man = buildOutlaw({coat: type === 'thrower' ? 0x3a3a48 : 0x5a4430, shirt: type === 'thrower' ? 0x405a80 : 0x8a2a20,
       dynamite: type === 'thrower', gun: type !== 'thrower', seed: Math.floor(Math.random() * 9)});
@@ -376,7 +272,11 @@ function buildFoe(type, T){
   } else if(type === 'rider' || type === 'cart'){
     let mount;
     if(type === 'rider'){
-      mount = modelHorse(['brown', 'dark', 'white', 'brown'][Math.floor(Math.random() * 4)]) || buildHorse([0x6a4026, 0x2a1e18, 0x9a7050, 0xd8d0c0][Math.floor(Math.random() * 4)]);
+      mount = makeHorse(HORSES[Math.floor(Math.random() * HORSES.length)], HORSE_H, true, [0x9a2a20, 0x2a4a7a, 0xb08030, 0x3a5a3a][Math.floor(Math.random() * 4)]) || buildHorse([0x6a4026, 0x2a1e18, 0x9a7050, 0xd8d0c0][Math.floor(Math.random() * 4)]);
+      g.add(mount);
+    } else if((mount = West.thing('cart', {rock: T.cartRock || (T.cartRock = West.ready() && West.mat('rock'))}))){
+      mount.userData.flash = []; mount.userData.wheels = [-0.5, 0.5].map((z, i) => {
+        const w = i ? mount.userData.part.wheels.clone(true) : mount.userData.part.wheels; w.position.z = z; mount.add(w); w.userData.spinX = true; return w; });
       g.add(mount);
     } else {
       mount = new THREE.Group();
@@ -396,6 +296,14 @@ function buildFoe(type, T){
     U = Object.assign(g.userData, {flash: man.userData.flash.concat(mount.userData.flash), man, mount, hat: man.userData.hat, arms: man.userData.limbs.arms});
     U.glint = glow(0xffe0a0, 0.6, man.userData.limbs.arms[1], 0, -0.9, -0.2);
     U.glint.visible = false;
+  } else if(type === 'dynamite' && West.ready()){
+    const d = West.thing('dynamite', {paint: 0xffffff}); g.add(d);
+    U.fuse = glow(0xffa030, 0.55, g, 0, 0.28, 0);
+    U.flash = Object.values(d.userData.dyed);
+  } else if((type === 'vulture' || type === 'bat') && West.ready()){
+    const b = West.thing(type, {paint: 0xffffff}); g.add(b);
+    if(type === 'bat') b.scale.setScalar(1.25);
+    U.wings = [b.userData.part.wingL, b.userData.part.wingR]; U.flash = Object.values(b.userData.dyed);
   } else if(type === 'dynamite'){
     const red = mat(0xd02818, 0.5);
     for(const [x, z] of [[-0.05, 0], [0.05, 0], [0, 0.07]]) part(g, new THREE.CylinderGeometry(0.045, 0.045, 0.36, 10), red, x, 0, z);
@@ -435,6 +343,13 @@ function buildFoe(type, T){
     const man = buildOutlaw({seed: Math.floor(Math.random() * 9), coat: 0x6a5040, gun: true});
     g.add(man);
     U = Object.assign(g.userData, {flash: man.userData.flash, man, hat: man.userData.hat, arms: man.userData.limbs.arms, legs: man.userData.limbs.legs});
+  } else if(type === 'balloon' && West.ready()){
+    const b = West.thing('balloon', {cloth: 0xffffff}); g.add(b);
+    const baron = new THREE.Group(); baron.position.set(0, -1.98, 0); g.add(baron);
+    const who = makeCowboy({model: 'Baron', height: 1.75, seed: 7});
+    if(who){ who.userData.pose('Idle'); baron.add(who); U.cbBaron = who; }
+    U.flame = glow(0xffa040, 1.6, g, 0, -0.1, 0);
+    U.envelope = b.userData.part.envelope; U.flash = Object.values(b.userData.dyed); U.baron = baron;
   } else if(type === 'balloon'){
     const env = new THREE.SphereGeometry(4.2, 28, 20);
     const p = env.attributes.position;
@@ -462,13 +377,12 @@ function buildFoe(type, T){
     U.flame = glow(0xffa040, 1.6, g, 0, -0.5, 0);
     U.envelope = envelope; U.flash = [cloth]; U.baron = baron;
   } else if(type === 'crate'){
-    if(MOD.Crate){
-      g.add(M.makeNow(MOD.Crate, {height: 0.8}));
-      const cross = new THREE.MeshBasicMaterial({color: 0xd02020});
-      for(const r of [0, Math.PI / 2]) part(g, new THREE.BoxGeometry(0.42, 0.12, 0.02), cross, 0, 0.42, 0.42, 0, 0, r);
-    } else part(g, new THREE.BoxGeometry(0.8, 0.8, 0.8), mat(0xffffff, 0.8, 0, {map: T.crate}), 0, 0.4, 0);
+    const c = West.thing('crate');
+    if(c) g.add(c); else part(g, new THREE.BoxGeometry(0.8, 0.8, 0.8), mat(0x9a6a3a, 0.8), 0, 0.4, 0);
     U.beacon = glow(0x60ff80, 1.2, g, 0, 1.3, 0);
     U.flash = [];
+  } else if(type === 'tumble' && West.ready()){
+    const b = West.thing('tumble'), roll = pivot(g, 0, 0.55, 0); b.position.y = -0.55; roll.add(b); U.roll = roll; U.flash = [];
   } else if(type === 'tumble'){
     const twig = new THREE.MeshStandardMaterial({color: 0x9a7a4a, roughness: 1, wireframe: true});
     part(g, new THREE.IcosahedronGeometry(0.55, 1), twig, 0, 0.55, 0);
@@ -478,6 +392,18 @@ function buildFoe(type, T){
   return g;
 }
 
+/* a name on a dark plate: one that only glowed could not be read against a bright desert */
+function nameTag(text, color, h){
+  const c = document.createElement('canvas'), g = c.getContext('2d'), font = '700 52px system-ui, sans-serif';
+  g.font = font;
+  const w = c.width = Math.ceil(g.measureText(text).width) + 48; c.height = 80;
+  g.fillStyle = 'rgba(28,16,8,0.78)'; g.beginPath(); g.roundRect(2, 2, w - 4, 76, 20); g.fill();
+  g.font = font; g.textBaseline = 'middle'; g.textAlign = 'center'; g.fillStyle = color; g.fillText(text, w / 2, 43);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({map: t, transparent: true, depthWrite: false, toneMapped: false, fog: false}));
+  sp.scale.set(h * w / 80, h, 1); sp.renderOrder = 3;
+  return sp;
+}
 /* a friend on the bench: hat, coat in their colour */
 function buildPartner(color, name, ghost){
   const g = new THREE.Group();
@@ -485,8 +411,9 @@ function buildPartner(color, name, ghost){
   const coat = new THREE.MeshStandardMaterial({color: c.clone().multiplyScalar(0.75), roughness: 0.7, emissive: c, emissiveIntensity: 0.1});
   part(g, new THREE.CylinderGeometry(0.2, 0.24, 0.62, 10), coat, 0, 0.36, 0);
   // what they sit on: a sack of flour on the wagon bed
-  const sack = g.userData.sack = part(g, new THREE.CylinderGeometry(0.24, 0.27, 0.44, 10), mat(0xb8a078, 1), 0, -0.25, 0.05);
-  sack.scale.z = 0.8;
+  const real = West.thing('sack');
+  const sack = g.userData.sack = real || part(g, new THREE.CylinderGeometry(0.24, 0.27, 0.44, 10), mat(0xb8a078, 1), 0, -0.25, 0.05);
+  if(real){ sack.position.set(0, -0.47, 0.05); sack.scale.setScalar(1.05); g.add(sack); } else sack.scale.z = 0.8;
   for(const s of [-1, 1]) part(g, new THREE.CylinderGeometry(0.07, 0.07, 0.5, 8), mat(0x3a4a6a), s * 0.1, 0.05, -0.25, Math.PI / 2);
   const head = part(g, new THREE.SphereGeometry(0.14, 14, 10), mat(0xd8b090, 0.7), 0, 0.78, 0);
   const hat = buildHat(c.clone().multiplyScalar(0.55).getHex(), true);
@@ -495,11 +422,11 @@ function buildPartner(color, name, ghost){
   const gun = buildRevolver(1.2); gun.position.set(0, 0, -0.32); arm.add(gun);
   part(arm, new THREE.CylinderGeometry(0.06, 0.06, 0.32, 8), coat, 0, 0, -0.16, Math.PI / 2);
   g.userData.arm = arm;
-  const tag = textSprite(name, COLORS[color], 0.14);
-  tag.material.opacity = 0.75; tag.position.y = 1.25; g.add(tag);
+  const tag = nameTag(name, COLORS[color], ghost ? 0.15 : 0.34);
+  tag.position.y = ghost ? 1.36 : 1.62; g.add(tag);
   g.userData.tag = tag; g.userData.color = color;
   // on a phone, the person beside you is right beside you: see through them
-  if(ghost) g.traverse(o => { if(o.isMesh){ o.material = o.material.clone(); o.material.transparent = true; o.material.opacity = 0.35; o.material.depthWrite = false; } });
+  if(ghost) g.traverse(o => { if(o.isMesh && !real){ o.material = o.material.clone(); o.material.transparent = true; o.material.opacity = 0.35; o.material.depthWrite = false; } });
   return g;
 }
 
@@ -521,9 +448,9 @@ export class Trail {
     this.pillars = [];
     this.set = null; this.stage = -1; this.lap = 0; this.fade = 0; this.phase = 'lobby';
 
-    const r = this.renderer = new THREE.WebGLRenderer({canvas, antialias: !this.low, powerPreference: 'high-performance'});
+    const r = this.renderer = new THREE.WebGLRenderer({canvas, antialias: true, powerPreference: 'high-performance'});
     r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 1.15;
+    r.toneMappingExposure = 1.2;
     r.outputColorSpace = THREE.SRGBColorSpace;
     this.maxDpr = Math.min(window.devicePixelRatio || 1, this.low ? 1.25 : 2);
     this.dpr = this.maxDpr;
@@ -535,10 +462,9 @@ export class Trail {
     this.cam = new THREE.PerspectiveCamera(this.baseFov, 1, 0.05, 1200);
     this.cam.rotation.order = 'YXZ';
     scene.add(this.cam);
-    this.T = {glow: glowTex(), stripes: stripeTex(), crate: crateTex(),
+    this.T = {glow: glowTex(), stripes: stripeTex(),
       wicker: tex(64, (g, s) => { g.fillStyle = '#9a7a4a'; g.fillRect(0, 0, s, s); for(let i = 0; i < s; i += 6){ g.fillStyle = 'rgba(60,40,20,0.5)'; g.fillRect(0, i, s, 2); g.fillRect(i, 0, 1, s); } })};
-    this.T.rockMat = mat(0xffffff, 0.95, 0, {map: strataTex()});
-    this.T.rockMat.map.repeat.set(1, 1);
+    this.T.rockMat = mat(0xa85a38, 0.95);
 
     this.sun = new THREE.DirectionalLight(0xfff0d0, 2.2);
     this.sun.position.set(30, 50, -40);
@@ -546,32 +472,27 @@ export class Trail {
     this.hemi = new THREE.HemisphereLight(0xbfd8ff, 0x8a6a4a, 1.0);
     scene.add(this.hemi);
 
-    this.buildSky();
+    this.sky = new West.Sky(scene);
     this.buildGround();
-    this.buildScenery();
     this.buildWagon();
+    this.blobs = new West.Blobs(scene, 40);
+    this.dust = new West.Dust(scene, this.low ? 90 : 150);
 
     this.parts = new Particles(this.low ? 2000 : 4000);
     scene.add(this.parts.points);
     this.beams = [];
     for(let i = 0; i < 30; i++) this.beams.push(new Beam(scene));
-    const smokeT = canvasTex(128, (g, s) => {
-      const gr = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
-      gr.addColorStop(0, 'rgba(255,255,255,0.9)'); gr.addColorStop(0.5, 'rgba(255,255,255,0.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
-      g.fillStyle = gr; g.fillRect(0, 0, s, s);
-    });
-    this.smoke = [];
-    for(let i = 0; i < 50; i++){
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({map: smokeT, transparent: true, depthWrite: false, opacity: 0}));
-      sp.visible = false; sp.userData = {t: 0, life: 1, v: new THREE.Vector3(), s0: 1};
-      scene.add(sp); this.smoke.push(sp);
-    }
     // hats knocked off, tumbling away
     this.hats = [];
-    this.blast = new THREE.PointLight(0xff9a40, 0, 20, 1.6);
-    scene.add(this.blast);
-    this.flashLight = new THREE.PointLight(0xffd090, 0, 8, 1.8);
-    scene.add(this.flashLight);
+    // the one lamp: an explosion, or the nearest lantern (west.js says why only one)
+    this.glow = new THREE.PointLight(0xff9a40, 0, 26, 1.5);
+    scene.add(this.glow);
+    this.blast = {p: new THREE.Vector3(), k: 0};
+    // the shine round the mine's lanterns
+    this.shine = [0, 1, 2, 3, 4].map(() => {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({map: this.T.glow, color: hot(0xffa850, 1.1), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true}));
+      sp.scale.set(2.2, 2.2, 1); sp.visible = false; scene.add(sp); return sp;
+    });
 
     if(!this.tv){
       // the revolver in this player's hand
@@ -581,33 +502,22 @@ export class Trail {
       this.muzzleFlash = new THREE.Sprite(new THREE.SpriteMaterial({map: this.T.glow, color: hot(0xffc060, 3), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true}));
       this.muzzleFlash.visible = false;
       this.cam.add(this.muzzleFlash);
-      // a lantern for the mine, hung on the wagon - and a hand torch for the phone
-      this.torch = new THREE.SpotLight(0xffe0b0, 0, 40, 0.5, 0.6, 1);
-      this.torch.position.set(0, -0.1, -0.5);
-      this.torch.target.position.set(0, -0.4, -10);
-      this.cam.add(this.torch); this.cam.add(this.torch.target);
     }
-    this.lantern = new THREE.PointLight(0xffb060, 0, 14, 1.5);
-    this.lantern.position.set(0, BED + 2.6, -3.2);
-    scene.add(this.lantern);
 
+    // no bloom: glows are drawn as glows, and the edges are smoothed by the
+    // screen's own anti-aliasing, which a phone does nearly for nothing
     this.composer = null;
-    if(!this.low && !opts.noBloom){
-      const c = this.composer = new EffectComposer(r);
-      c.addPass(new RenderPass(scene, this.cam));
-      c.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.45, 0.4, 0.9));
-      c.addPass(new OutputPass());
-    }
     this.resize();
     this._resize = () => this.resize();
     addEventListener('resize', this._resize);
     powered(this);
     this.setStage(0, 0, true);
-    askModels().then(() => this.useModels());
+    West.load().then(() => this.useWest()).catch(() => {});
     if(this.tv){ this.cam.position.set(0, 7.5, 12); this.cam.lookAt(0, 1.5, -10); }
   }
 
   dispose(){
+    this.dead = true;
     removeEventListener('resize', this._resize);
     this.renderer.dispose();
     try { this.renderer.forceContextLoss(); } catch(e){}
@@ -621,214 +531,26 @@ export class Trail {
     if(!this.tv) this.baseFov = w < h ? 72 : 56;
     this.cam.fov = this.baseFov;
     this.cam.updateProjectionMatrix();
-    this.parts.mat && (this.parts.mat.uniforms.uScale.value = h * this.dpr / (2 * Math.tan(this.cam.fov * Math.PI / 360)));
+    const px = h * this.dpr / (2 * Math.tan(this.cam.fov * Math.PI / 360));
+    if(this.parts.mat) this.parts.mat.uniforms.uScale.value = px;
+    this.dust.u.uScale.value = px;
+    West.setTorch(this.key === 'mine' && !this.tv ? 1.6 : 0, w * this.dpr, h * this.dpr);
     this.w = w; this.h = h;
   }
 
   /* ---------- the land ---------- */
-  buildSky(){
-    this.skyU = {uTop: {value: new THREE.Color()}, uHor: {value: new THREE.Color()}, uSun: {value: new THREE.Vector3(0, 1, 0)}, uSunCol: {value: new THREE.Color()}, uStars: {value: 0}};
-    const sky = new THREE.Mesh(new THREE.SphereGeometry(900, 40, 20), new THREE.ShaderMaterial({
-      vertexShader: `varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-      fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false, uniforms: this.skyU}));
-    sky.renderOrder = -10;
-    this.scene.add(sky);
-    this.sky = sky;
-    // far buttes and mesas, all round, in the haze
-    const far = new THREE.Group();
-    const fm = new THREE.MeshLambertMaterial({color: 0xb07050, fog: false});
-    this.farMat = fm;
-    for(let i = 0; i < 26; i++){
-      const a = i / 26 * Math.PI * 2 + Math.random() * 0.15, r = 520 + Math.random() * 180;
-      const w = 30 + Math.random() * 90, h = 25 + Math.random() * 70;
-      const b = new THREE.Group();
-      part(b, new THREE.BoxGeometry(w, h, w * 0.6), fm, 0, h / 2, 0);
-      part(b, new THREE.CylinderGeometry(w * 0.45, w * 0.75, h * 0.35, 6), fm, 0, h * 0.17, 0);
-      if(Math.random() < 0.4) part(b, new THREE.BoxGeometry(w * 0.2, h * 0.5, w * 0.2), fm, w * 0.6, h * 0.25, 0);
-      b.position.set(Math.sin(a) * r, -5, -Math.cos(a) * r);
-      b.rotation.y = -a;
-      far.add(b);
-    }
-    this.scene.add(far);
-    this.far = far;
-  }
-
   buildGround(){
-    this.groundTex = sandTex('#d4ad74', '120,80,40');
+    this.groundTex = sandTex('#ffffff', '120,80,40');
     this.groundTex.repeat.set(90, 90);
-    const ground = this.ground = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), mat(0xffffff, 1, 0, {map: this.groundTex}));
-    ground.rotation.x = -Math.PI / 2;
+    this.groundMat = new THREE.MeshBasicMaterial({color: 0xd4ad74, map: this.groundTex});
+    const ground = this.ground = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), this.groundMat);
+    ground.rotation.x = -Math.PI / 2; ground.position.y = -0.9;
     this.scene.add(ground);
     // the trail: a strip of road under the wagon
     this.trailTex = trailTex(); this.trailTex.repeat.set(1, 60);
     const road = this.road = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 600), mat(0xffffff, 1, 0, {map: this.trailTex, transparent: true, opacity: 0.95}));
     road.rotation.x = -Math.PI / 2; road.position.set(0, 0.01, -200);
     this.scene.add(road);
-  }
-
-  /* Scenery that scrolls: each kind a set of pieces placed along z between
-     -260 and +60, moved back at the wagon's speed and sent round again. */
-  buildScenery(){
-    this.strips = {};
-    const S = this.strips;
-    const LEN = 320, FROM = -260;
-    const strip = (key, make, n, place) => {
-      const g = new THREE.Group();
-      const items = [];
-      for(let i = 0; i < n; i++){
-        const o = make(i);
-        o.userData.z0 = FROM + (i + Math.random() * 0.8) * LEN / n;
-        place(o, i);
-        g.add(o); items.push(o);
-      }
-      g.visible = false;
-      this.scene.add(g);
-      S[key] = {g, items, LEN, FROM};
-      return S[key];
-    };
-    const sideX = (a, b) => (Math.random() < 0.5 ? -1 : 1) * (a + Math.random() * (b - a));
-    // cactus: saguaros with arms
-    const cactusMat = mat(0x4a7a3a, 0.8), cactus = () => {
-      const g = new THREE.Group();
-      const h = 2.5 + Math.random() * 3;
-      part(g, new THREE.CapsuleGeometry(0.25, h, 4, 8), cactusMat, 0, h / 2 + 0.2, 0);
-      for(const s of [-1, 1]) if(Math.random() < 0.75){
-        const y = h * (0.35 + Math.random() * 0.3), l = 0.6 + Math.random() * 1.0;
-        part(g, new THREE.CapsuleGeometry(0.16, 0.5, 4, 6), cactusMat, s * 0.45, y, 0, 0, 0, Math.PI / 2);
-        part(g, new THREE.CapsuleGeometry(0.16, l, 4, 6), cactusMat, s * 0.7, y + l / 2, 0);
-      }
-      return g;
-    };
-    strip('cactus', cactus, 40, o => { o.position.x = sideX(5, 60); o.rotation.y = Math.random() * 6; });
-    const brushMat = mat(0x8a8a5a, 1), brush = () => { const g = new THREE.Group(); for(let i = 0; i < 3; i++) part(g, new THREE.IcosahedronGeometry(0.35 + Math.random() * 0.3, 0), brushMat, (Math.random() - 0.5) * 0.6, 0.25, (Math.random() - 0.5) * 0.6); return g; };
-    strip('brush', brush, 70, o => { o.position.x = sideX(2.6, 50); });
-    const rocks = () => { const g = new THREE.Group(); part(g, rockGeo(0.5 + Math.random() * 1.6, Math.floor(Math.random() * 1000)), this.T.rockMat, 0, 0.2, 0); return g; };
-    strip('rocks', rocks, 40, o => { o.position.x = sideX(4, 40); o.rotation.y = Math.random() * 6; });
-    // signposts and the odd wanted poster
-    const postMat = mat(0x6a4a2a), wanted = new THREE.MeshBasicMaterial({map: wantedTex()});
-    strip('posts', () => { const g = new THREE.Group(); part(g, new THREE.BoxGeometry(0.15, 2.2, 0.15), postMat, 0, 1.1, 0); part(g, new THREE.BoxGeometry(0.6, 0.6, 0.03), wanted, 0, 1.7, 0.09); return g; }, 4,
-      o => { o.position.x = (Math.random() < 0.5 ? -1 : 1) * 3.4; o.rotation.y = o.position.x > 0 ? -Math.PI / 2 : Math.PI / 2; });
-    // bones in the gulch
-    const boneMat = mat(0xe8e0cc, 0.8);
-    strip('bones', () => {
-      const g = new THREE.Group();
-      part(g, new THREE.SphereGeometry(0.28, 10, 8), boneMat, 0, 0.2, 0).scale.set(1, 0.8, 1.4);
-      for(const s of [-1, 1]) part(g, new THREE.ConeGeometry(0.06, 0.6, 6), boneMat, s * 0.3, 0.35, -0.1, 0, 0, s * -1.1);
-      for(let i = 0; i < 4; i++) part(g, new THREE.TorusGeometry(0.3, 0.03, 4, 10, Math.PI), boneMat, 0.8 + i * 0.18, 0.05, 0, 0, Math.PI / 2, 0);
-      return g;
-    }, 18, o => { o.position.x = sideX(3, 9); o.rotation.y = Math.random() * 6; });
-    // the mine: timber frames and hanging lanterns
-    const timber = mat(0x5a3c22, 0.9);
-    this.mineLights = [];
-    strip('timbers', i => {
-      const g = new THREE.Group();
-      for(const s of [-1, 1]) part(g, new THREE.BoxGeometry(0.35, 6.5, 0.35), timber, s * 4.4, 3.25, 0);
-      part(g, new THREE.BoxGeometry(9.2, 0.4, 0.4), timber, 0, 6.3, 0);
-      if(i % 2 === 0){
-        const lamp = new THREE.Sprite(new THREE.SpriteMaterial({map: this.T.glow, color: hot(0xffa040, 2.5), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true}));
-        lamp.scale.set(1.3, 1.3, 1); lamp.position.set(i % 4 ? 3.9 : -3.9, 4.6, 0.3);
-        g.add(lamp);
-        part(g, new THREE.BoxGeometry(0.18, 0.28, 0.18), mat(0x2a2a2a, 0.6, 0.5), lamp.position.x, 4.6, 0.3);
-        g.userData.lamp = lamp;
-      }
-      return g;
-    }, 32, () => {});
-    for(let i = 0; i < 4; i++){ const l = new THREE.PointLight(0xffa040, 0, 16, 1.6); this.scene.add(l); this.mineLights.push(l); }
-    // the mine's rails, either side
-    const railMat = mat(0x5a5a60, 0.4, 0.7), tieMat = mat(0x4a3220, 1);
-    strip('rails', () => {
-      const g = new THREE.Group();
-      for(const s of [-1, 1]){
-        part(g, new THREE.BoxGeometry(1.3, 0.1, 0.22), tieMat, s * 3.4, 0.05, 0);
-        for(const r of [-0.45, 0.45]) part(g, new THREE.BoxGeometry(0.07, 0.1, 5.05), railMat, s * 3.4 + r, 0.12, 0);
-      }
-      return g;
-    }, 64, () => {});
-    // the bridge: deck, rails and trestle towers down into the gorge
-    const deckTex = plankTex(); deckTex.repeat.set(1, 2);
-    const deckMat = mat(0xffffff, 0.9, 0, {map: deckTex}), wood = mat(0x6a4a2a, 0.9);
-    strip('bridge', i => {
-      const g = new THREE.Group();
-      part(g, new THREE.BoxGeometry(5.2, 0.25, 5.05), deckMat, 0, -0.12, 0);
-      for(const s of [-1, 1]){
-        part(g, new THREE.BoxGeometry(0.15, 1.1, 0.15), wood, s * 2.6, 0.55, 0);
-        part(g, new THREE.BoxGeometry(0.1, 0.1, 5.05), wood, s * 2.6, 1.05, 0);
-      }
-      if(i % 3 === 0){
-        for(const s of [-1, 1]) part(g, new THREE.BoxGeometry(0.4, 80, 0.4), wood, s * 2.2, -40, 0, 0, 0, s * 0.04);
-        for(let k = 1; k < 8; k++){
-          part(g, new THREE.BoxGeometry(4.8 + k * 0.5, 0.25, 0.25), wood, 0, -k * 9, 0);
-          part(g, new THREE.BoxGeometry(0.2, 12.5, 0.2), wood, 0, -k * 9 + 4.5, 0, 0, 0, 0.75);
-        }
-      }
-      return g;
-    }, 64, () => {});
-    // sandstone pillars standing up out of the gorge, beside the bridge
-    strip('pillars', () => {
-      const g = new THREE.Group();
-      const h = 85 + Math.random() * 12, r = 1.2 + Math.random() * 1.2;
-      part(g, new THREE.CylinderGeometry(r * 0.85, r * 1.3, h, 7), this.T.rockMat, 0, h / 2 - 80, 0);
-      return g;
-    }, 10, o => { o.position.x = (Math.random() < 0.5 ? -1 : 1) * (10 + Math.random() * 14); });
-    // the walls: canyon, gulch, mine, gorge. Built once each, shown by stage.
-    this.walls = {};
-    for(const key of ['canyon', 'gulch', 'mine', 'gorge', 'pass']) this.walls[key] = this.buildWalls(key);
-    // the gorge: the river far below
-    const river = this.river = new THREE.Mesh(new THREE.PlaneGeometry(90, 1200), mat(0x4a7a9a, 0.3, 0.2, {emissive: 0x0a2030}));
-    river.rotation.x = -Math.PI / 2; river.position.set(0, -78, -200); river.visible = false;
-    this.scene.add(river);
-    this.ceiling = new THREE.Mesh(new THREE.PlaneGeometry(10, 1200), mat(0x2a1e16, 1, 0, {map: sandTex('#3a2a1e', '10,5,0')}));
-    this.ceiling.rotation.x = Math.PI / 2; this.ceiling.position.set(0, 6.6, -200); this.ceiling.visible = false;
-    this.ceiling.material.map.repeat.set(2, 200);
-    this.scene.add(this.ceiling);
-  }
-
-  /* A canyon wall: rock faces in 40 m segments, rough and banded, repeating
-     seamlessly (the roughness repeats every segment), with the mesa top
-     flat behind the rim. */
-  buildWalls(key){
-    const st = STAGES.find(s => s.key === key);
-    const W = key === 'gorge' ? 48 : st.walls, H = key === 'mine' ? 6.6 : key === 'gorge' ? 90 : st.rim;
-    const base = key === 'gorge' ? -80 : 0;
-    const group = new THREE.Group();
-    const segLen = 40, segs = 9;
-    const tint = {canyon: 0xffffff, gulch: 0xc8c0b0, mine: 0x6a5a4a, gorge: 0xf0d0b8, pass: 0xffc0a0}[key];
-    const m = mat(tint, 0.95, 0, {map: strataTex()});
-    m.map.repeat.set(segLen / 20, H / 20);
-    const geo = new THREE.PlaneGeometry(segLen, H, 40, Math.max(6, Math.round(H / 2)));
-    const p = geo.attributes.position, uv = geo.attributes.uv;
-    for(let i = 0; i < p.count; i++){
-      const x = p.getX(i), y = p.getY(i);
-      const u = (x / segLen + 0.5) * Math.PI * 2, v = (y / H + 0.5);
-      // periodic along the segment, so neighbours meet
-      let d = Math.sin(u * 2 + 1) * 1.2 + Math.sin(u * 5 + v * 7) * 0.6 + Math.sin(u * 11 + v * 13) * 0.25 + Math.sin(u * 3) * Math.sin(v * 9) * 0.8;
-      d *= key === 'mine' ? 0.4 : 1;
-      let yy = y;
-      if(v > 0.98 && key !== 'mine') yy += Math.sin(u * 3 + 2) * 1.2 + Math.sin(u * 7) * 0.6;   // a ragged rim
-      p.setXYZ(i, x, yy, Math.max(0, d + 1.5) * (1 - Math.abs(v - 0.5) * 0.3) + (v > 0.92 && key !== 'mine' ? -(v - 0.92) * 20 : 0));
-      uv.setXY(i, uv.getX(i), uv.getY(i));
-    }
-    geo.computeVertexNormals();
-    const items = [];
-    for(const s of [-1, 1]){
-      for(let i = 0; i < segs; i++){
-        const w = new THREE.Mesh(geo, m);
-        // the face looks into the canyon
-        w.rotation.y = s < 0 ? Math.PI / 2 : -Math.PI / 2;
-        w.position.set(s * (W + 1.5), base + H / 2, 0);
-        w.userData.z0 = -280 + i * segLen;
-        group.add(w); items.push(w);
-      }
-      if(key !== 'mine' && key !== 'gorge'){
-        const top = new THREE.Mesh(new THREE.PlaneGeometry(500, 1200), mat(tint, 1, 0, {map: sandTex('#b8805a', '90,40,20')}));
-        top.material.map.repeat.set(40, 100);
-        top.rotation.x = -Math.PI / 2; top.position.set(s * (W + 251.5), H - 0.3, -200);
-        group.add(top);
-      }
-    }
-    group.visible = false;
-    this.scene.add(group);
-    return {g: group, items, LEN: segLen * segs, FROM: -280};
   }
 
   buildWagon(){
@@ -884,115 +606,121 @@ export class Trail {
     this.scene.add(g);
   }
 
-  /* ---------- the real models, once they have loaded ---------- */
-  useModels(){
-    // the team: four galloping horses in place of the home-made ones
-    if(MOD.Horse){
-      this.team = this.team.map((h, i) => {
-        const real = modelHorse(['brown', 'dark', 'brown', 'pale'][i]);
-        if(!real) return h;
-        real.position.copy(h.position);
-        real.userData.ph = h.userData.ph;
-        this.wagon.remove(h); this.wagon.add(real);
-        return real;
-      });
+  /* ---------- what Blender made, once it has loaded ---------- */
+  useWest(){
+    if(this.dead) return;
+    this.sky.u.tCloud.value = West.tex('clouds');
+    this.T.rockLit = West.mat('rock'); this.T.rockLit.color.set(West.SETS[this.key].rock).multiplyScalar(5);
+    // the wagon, its wheels and the team
+    const old = this.wagon, g = this.wagon = new THREE.Group();
+    this.scene.remove(old);
+    const body = West.thing('wagon');
+    body.traverse(o => { if(o.isMesh) o.renderOrder = -2; });
+    g.add(body);
+    this.wheels = [];
+    for(const s of [-1, 1]) for(const [z, r] of [[-1.6, 0.6], [2.3, 0.8]]){
+      const w = West.thing('wheel');
+      w.position.set(s * (WAGON.hw + 0.17), r, z); w.scale.set(s * 0.8, r, r); w.userData.r = r;
+      g.add(w); this.wheels.push(w);
     }
-    // what is going by
-    const refill = (key, make) => {
-      const st = this.strips[key];
-      if(!st) return;
-      for(const o of st.items){
-        const m = make();
-        if(!m) return;
-        o.clear(); o.add(m);
-      }
+    this.team = [[-0.8, -5.2], [0.8, -5.2], [-0.8, -7.9], [0.8, -7.9]].map(([x, z], i) => {
+      const h = makeHorse(['bay', 'chestnut', 'black', 'palomino'][i], HORSE_H, false);
+      h.position.set(x, 0, z); g.add(h);
+      return h;
+    });
+    const rein = mat(0x2e1c12);
+    for(const s of [-1, 1]) for(const [x, z] of [[0.62, -6.35], [0.62, -9.05]]){
+      // from the front board to each horse's bridle
+      const a = new THREE.Vector3(s * 0.25, BED + 0.55, WAGON.front), b = new THREE.Vector3(s * x, 1.42, z), d = b.clone().sub(a);
+      const l = part(g, new THREE.CylinderGeometry(0.007, 0.007, d.length(), 4), rein, 0, 0, 0);
+      l.position.copy(a).addScaledVector(d, 0.5); l.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+    }
+    this.scene.add(g);
+    if(this.gun){ this.cam.remove(this.gun); this.gun = null; }
+    if(!this.tv) this.armMe();
+    // anybody already here is drawn again, properly, from the next snapshot
+    for(const [id, e] of this.foes) this.remove(id, e);
+    for(const a of this.partners.values()) this.scene.remove(a.mesh);
+    this.partners.clear();
+    this.fetchLand(this.key);
+  }
+  /* this player's guns, in their own sleeve */
+  armMe(){
+    if(!West.ready() || this.tv) return;
+    if(this.gun) this.cam.remove(this.gun);
+    this.guns = [myGun(0, this.myColor), myGun(1, this.myColor)];
+    this.gunHome = new THREE.Vector3(0.155, -0.185, -0.42);
+    this.gun = null;
+    this.useGun(this.weapon || 0, true);
+  }
+  /* The land for this stage, then the rest one at a time while there is time. */
+  fetchLand(key){
+    const show = L => {
+      if(this.dead || this.key !== key) return;
+      if(this.land && this.land !== L) this.land.group.visible = false;
+      this.land = L;
+      if(L.group.parent !== this.scene) this.scene.add(L.group);
+      L.group.visible = true; L.move(this.dist); L.tint(this.landTint);
+      this.ground.visible = key === 'flats';
+      this.road.visible = false;
     };
-    refill('cactus', () => { const m = pickOf(['Cactus_2', 'Cactus_3', 'Cactus_4', 'Cactus_5', 'Cactus_3']); return m && M.makeNow(m, {height: 2.2 + Math.random() * 3.2}); });
-    refill('rocks', () => { const m = pickOf(ROCKS); return m && sandstone(M.makeNow(m, {height: 0.6 + Math.random() * 2.2})); });
-    const sage = new THREE.Color(0x9aa070);
-    refill('brush', () => MOD.Bush && sandstone(M.makeNow(MOD.Bush, {height: 0.4 + Math.random() * 0.5}), sage));
-    refill('bones', () => { const m = pickOf(['Bones', 'Skull', 'Bones']); return m && M.makeNow(m, {height: m === MOD.Skull ? 0.35 : 0.3}); });
-    // dead trees: the gulch, the flats and the pass
-    if(MOD.DeadTree_1 || MOD.DeadTree_2){
-      const g = new THREE.Group(), items = [], LEN = 320, FROM = -260, n = 16;
-      for(let i = 0; i < n; i++){
-        const o = new THREE.Group();
-        const m = pickOf(['DeadTree_1', 'DeadTree_2', 'TreeStump']);
-        o.add(M.makeNow(m, {height: m === MOD.TreeStump ? 0.7 : 3 + Math.random() * 3}));
-        o.userData.z0 = FROM + (i + Math.random() * 0.8) * LEN / n;
-        o.position.x = (Math.random() < 0.5 ? -1 : 1) * (4 + Math.random() * 30);
-        o.rotation.y = Math.random() * 6;
-        g.add(o); items.push(o);
-      }
-      this.scene.add(g);
-      this.strips.trees = {g, items, LEN, FROM};
-    }
-    // the cargo: real crates and barrels
-    if(MOD.Crate && MOD.Barrel){
-      this.cargo.clear();
-      const put = (name, h, x, y, z, ry) => { const o = M.makeNow(MOD[name], {height: h}); o.position.set(x, y, z); o.rotation.y = ry || 0; this.cargo.add(o); };
-      put('Crate', 0.7, -0.75, BED, 2.95); put('Crate', 0.55, -0.7, BED + 0.7, 2.95, 0.3);
-      put('Barrel', 0.85, 0.75, BED, 2.95); put('Barrel', 0.85, 0.75, BED, 2.35, 1);
-    }
-    // the gun in this player's hand
-    if(this.gun && MOD.Revolver){
-      this.cam.remove(this.gun);
-      this.guns = [modelRevolver(0.2), modelRevolver(0.34, 'Shotgun') || modelRevolver(0.2)];
-      this.gunHome = new THREE.Vector3(0.19, -0.2, -0.4);
-      this.gun = null;
-      this.useGun(this.weapon || 0, true);
-    }
-    // show what this stage shows
-    const k = this.stage, l = this.lap;
-    this.stage = -1; this.setStage(k, l, true);
+    return West.land(key).then(show, () => {}).then(() => {
+      if(this.dead || this.fetching) return;
+      this.fetching = true;
+      let wait = Promise.resolve();
+      for(const st of STAGES) wait = wait.then(() => this.dead ? null : West.land(st.key)).then(L => { if(L && !this.dead) this.renderer.initTexture(L.light); }, () => {});
+    });
   }
 
-  /* ---------- the stage: which scenery, which sky ---------- */
+  /* ---------- the stage: which land, which sky ---------- */
   setStage(i, lap, now){
     if(i === this.stage && lap === this.lap) return;
-    const st = STAGES[i] || STAGES[0], P = SETS[st.key];
+    const st = STAGES[i] || STAGES[0], P = West.SETS[st.key], mine = st.key === 'mine';
     this.stage = i; this.lap = lap;
-    const dusk = lap > 0 ? Math.min(1, 0.55 + 0.15 * (lap - 1)) : 0;
+    const dusk = lap > 0 && !mine ? Math.min(1, 0.55 + 0.15 * (lap - 1)) : 0;
     const top = new THREE.Color(P.top), hor = new THREE.Color(P.hor), sunCol = new THREE.Color(P.sunCol), fog = new THREE.Color(P.fog);
-    if(dusk && st.key !== 'mine'){
-      top.lerp(new THREE.Color(0x141838), dusk); hor.lerp(new THREE.Color(0xc0604a), dusk * 0.8);
-      sunCol.lerp(new THREE.Color(0xff7040), dusk); fog.lerp(new THREE.Color(0x6a4050), dusk * 0.8);
+    if(dusk){
+      top.lerp(new THREE.Color(0x10143a), dusk); hor.lerp(new THREE.Color(0xb8583c), dusk * 0.8);
+      sunCol.lerp(new THREE.Color(0xff7040), dusk); fog.lerp(new THREE.Color(0x5e3a4a), dusk * 0.8);
     }
-    this.skyU.uTop.value.copy(top); this.skyU.uHor.value.copy(hor); this.skyU.uSunCol.value.copy(sunCol);
-    const sd = new THREE.Vector3(...P.sun).normalize();
-    if(dusk) sd.y = Math.max(0.04, sd.y * (1 - dusk * 0.8));
-    this.skyU.uSun.value.copy(sd.normalize());
-    this.skyU.uStars.value = dusk * 0.8;
+    const u = this.sky.u;
+    u.uTop.value.copy(top); u.uHor.value.copy(hor); u.uSunCol.value.copy(sunCol); u.uFog.value.copy(fog);
+    this.sunDir = new THREE.Vector3(...P.sun).normalize();
+    u.uSun.value.copy(this.sunDir); u.uStars.value = dusk * 0.8; u.uCloud.value = P.cloud;
+    this.sky.dome.visible = !mine;
+    if(mine){ this.sky.want = null; this.sky.far.visible = false; }
+    else {
+      this.sky.horizon(st.key);
+      this.sky.f.uHaze.value.copy(fog); this.sky.f.uHazeK.value = P.haze;
+    }
     this.scene.fog.color.copy(fog); this.scene.fog.density = P.fogD * (this.tv ? 0.85 : 1);
     this.renderer.setClearColor(fog);
-    this.sun.position.copy(sd).multiplyScalar(100);
-    this.sun.color.copy(sunCol.clone().lerp(new THREE.Color(0xffffff), 0.4));
-    this.sun.intensity = st.key === 'mine' ? 0 : 2.4 * (1 - dusk * 0.45);
-    this.hemi.intensity = P.amb * (1 - dusk * 0.35);
-    this.hemi.color.set(st.key === 'mine' ? 0x403020 : 0xbfd8ff);
-    this.farMat.color.copy(hor).lerp(new THREE.Color(0xa05038), 0.6);
-    this.groundTex.image = sandTex(P.ground, P.speck).image; this.groundTex.needsUpdate = true;
-    this.ground.visible = st.key !== 'gorge';
-    this.road.visible = st.key !== 'gorge';
-    this.far.visible = st.key !== 'mine' && st.key !== 'gorge';     // the gorge has no ground for them to stand on
-    const show = {
-      cactus: st.key === 'flats' || st.key === 'pass', brush: st.key !== 'mine' && st.key !== 'gorge', rocks: st.key !== 'mine' && st.key !== 'gorge',
-      posts: st.key === 'flats' || st.key === 'pass', bones: st.key === 'gulch', timbers: st.key === 'mine', rails: st.key === 'mine',
-      bridge: st.key === 'gorge', pillars: st.key === 'gorge', trees: st.key === 'gulch' || st.key === 'pass' || st.key === 'flats',
-    };
-    for(const k in this.strips) this.strips[k].g.visible = !!show[k];
-    for(const k in this.walls) this.walls[k].g.visible = k === st.key;
-    this.river.visible = st.key === 'gorge';
-    this.ceiling.visible = st.key === 'mine';
-    this.lantern.intensity = st.key === 'mine' ? 14 : dusk > 0.5 ? 6 : 0;
-    if(this.torch) this.torch.intensity = st.key === 'mine' ? 16 : 0;
-    this.mineLights.forEach(l => { l.intensity = st.key === 'mine' ? 26 : 0; });
+    this.sun.position.copy(this.sunDir).multiplyScalar(100);
+    this.sun.color.copy(sunCol);
+    this.sun.intensity = P.sunI * (1 - dusk * 0.45);
+    // (at zero in the mine, not taken away: a change in how many lights there are makes every shader again, a stall)
+    this.hemi.intensity = P.amb * 2.2 * (1 - dusk * 0.35);
+    this.hemi.color.set(mine ? 0x8a6038 : 0xe2e6f4); this.hemi.groundColor.set(mine ? 0x4a2e1a : 0xb4804f);
+    // the land's light was worked out by day: at dusk it is turned down and reddened
+    this.landTint = new THREE.Color(1, 1, 1).lerp(new THREE.Color(0.62, 0.40, 0.46), dusk);
+    this.sky.f.uTint.value.copy(this.landTint);
+    this.groundMat.color.setRGB(0.53, 0.30, 0.142).multiply(this.landTint);      // what the flats' own ground comes out as at its edge
+    this.T.rockMat.color.set(P.rock);
+    if(this.T.rockLit) this.T.rockLit.color.set(P.rock).multiplyScalar(5);
+    this.ground.visible = this.road.visible = true;
     this.key = st.key;
+    West.setTorch(mine && !this.tv ? 1.6 : 0, this.w * this.dpr, this.h * this.dpr);
+    if(this.land && this.land.key !== st.key){ this.land.group.visible = false; this.land = null; }
+    if(West.ready()) this.fetchLand(st.key);
     if(!now) this.fade = 1;
   }
 
   /* ---------- snapshots ---------- */
-  setMe(color){ this.myColor = color; }
+  setMe(color){
+    if(color === this.myColor) return;
+    this.myColor = color;
+    this.armMe();
+  }
   feed(s){
     const now = performance.now();
     this.players = s.pl || [];
@@ -1052,10 +780,10 @@ export class Trail {
       a.xT = p.x; a.zT = p.z; a.aimT = p.a; a.f = p.f;
       if((p.w || 0) !== a.w){ a.w = p.w || 0; this.partnerGun(a); }
     }
-    for(const [c, a] of this.partners) if(!want.has(c)){ this.scene.remove(a.mesh); this.partners.delete(c); }
+    for(const [c, a] of this.partners) if(!want.has(c)){ this.scene.remove(a.mesh); West.forget(a.mesh); this.partners.delete(c); }
     for(const ev of s.ev || []) this.event(ev);
   }
-  remove(id, e){ this.scene.remove(e.mesh); if(e.onRemove) e.onRemove(); this.foes.delete(id); }
+  remove(id, e){ this.scene.remove(e.mesh); West.forget(e.mesh); if(e.onRemove) e.onRemove(); this.foes.delete(id); }
   posOf(id){ const e = this.foes.get(id); return e ? e.d : null; }
 
   event(ev){
@@ -1081,7 +809,7 @@ export class Trail {
       this.parts.burst(p, 60, 7, new THREE.Color(3, 1.5, 0.4), 0.45, 0.8, true);
       this.parts.burst(p, 30, 4, new THREE.Color(2.5, 0.7, 0.2), 0.3, 1.0, true);
       this.puff(p, 8, new THREE.Color(0.35, 0.3, 0.27), 2.4, 1.4);
-      this.blast.position.copy(p); this.blast.intensity = 80;
+      this.boom(p, 80);
       this.shake = 0.6;
     } else if(k === 'bang'){
       // an outlaw's shot: a flash at his gun, and a puff at the wagon
@@ -1120,12 +848,13 @@ export class Trail {
     this.parts.burst(muzzle, 6, 1.2, new THREE.Color(1.2, 1.1, 1.0), 0.06, 0.4);
     this.recoil = 1;
     this.muzzleFlash.visible = true;
-    this.muzzleFlash.position.copy(g.position).add(g.userData.muzzle);
+    this.muzzleFlash.position.copy(g.userData.muzzle).applyEuler(g.rotation).add(g.position);
+    if(g.userData.cyl && g.userData.hammer) this.cylAt = (this.cylAt || 0) + Math.PI / 3;
     this.muzzleFlash.scale.setScalar(W.pellets > 1 ? 0.4 : 0.22);
     this.flashT = 0.05;
-    this.flashLight.position.copy(muzzle);
-    this.flashLight.intensity = 6;
+    this.dust.puff(muzzle.x, muzzle.y, muzzle.z, dir.x * 1.2, 0.35, dir.z * 1.2 + SPEED * 0.1, _smoke, W.pellets > 1 ? 0.5 : 0.3, 0.7, 0.34, 1.8);
   }
+  boom(p, k){ this.blast.p.copy(p); this.blast.k = k; }
   /* the reload: the gun flips up and the cylinder spins */
   reloading(on){ this.reload = on; }
   /* which gun is in this player's hand: 0 the revolver, 1 the shotgun */
@@ -1146,7 +875,7 @@ export class Trail {
     if(type === 'dynamite'){
       this.parts.burst(p, 40, 6, new THREE.Color(3, 1.6, 0.4), 0.3, 0.6, true);
       this.puff(p, 4, new THREE.Color(0.4, 0.38, 0.35), 1.4, 1.0);
-      this.blast.position.copy(p); this.blast.intensity = 40;
+      this.boom(p, 40);
       return;
     }
     if(type === 'crate'){
@@ -1164,7 +893,7 @@ export class Trail {
       this.parts.burst(p, 160, 10, new THREE.Color(3, 1.6, 0.5), 0.5, 1.4, true);
       this.parts.burst(p, 80, 6, new THREE.Color(3, 0.6, 0.4), 0.4, 1.6, true);
       this.puff(p, 12, new THREE.Color(0.5, 0.45, 0.4), 4, 2);
-      this.blast.position.copy(p); this.blast.intensity = 160;
+      this.boom(p, 160);
       if(e) this.flyHat(e, p, 3);
       return;
     }
@@ -1175,8 +904,10 @@ export class Trail {
     if(e) this.flyHat(e, p, 1);
   }
   flyHat(e, p, big){
-    const h = buildHat((e.mesh.userData && e.mesh.userData.hatColor) || 0x2a2018, true);
-    if(e.mesh.userData.cb && e.mesh.userData.cb.userData.hat) e.mesh.userData.cb.userData.hat.visible = false;
+    const felt = (e.mesh.userData && e.mesh.userData.hatColor) || 0x2a2018;
+    const h = West.thing('hat', {cloth: new THREE.Color(felt).multiplyScalar(2)}) || buildHat(felt, true);
+    if(h.userData.dyed) big *= 1.75;      // the cowboys have big heads
+    if(e.mesh.userData.cb) e.mesh.userData.cb.userData.loseHat();
     h.scale.setScalar(big * (this.tv ? 1.3 : 1));
     h.position.copy(p).add(_v1.set(0, 0.5, 0));
     this.scene.add(h);
@@ -1184,11 +915,8 @@ export class Trail {
   }
   puff(p, n, color, size, life){
     for(let i = 0; i < n; i++){
-      const s = this.smoke.find(x => !x.visible) || this.smoke[0];
-      s.visible = true;
-      s.position.copy(p).add(_v1.set((Math.random() - 0.5) * 0.5, Math.random() * 0.4, (Math.random() - 0.5) * 0.5));
-      s.material.color.copy(color);
-      s.userData = {t: 0, life: life * (0.7 + Math.random() * 0.6), v: new THREE.Vector3((Math.random() - 0.5) * 0.8, 0.4 + Math.random() * 0.6, (Math.random() - 0.5) * 0.8 + SPEED * 0.6), s0: size * (0.6 + Math.random() * 0.6)};
+      this.dust.puff(p.x + (Math.random() - 0.5) * 0.5, p.y + Math.random() * 0.4, p.z + (Math.random() - 0.5) * 0.5,
+        (Math.random() - 0.5) * 0.8, 0.4 + Math.random() * 0.6, (Math.random() - 0.5) * 0.8 + SPEED * 0.6, color, size * (0.6 + Math.random() * 0.6), life * (0.7 + Math.random() * 0.6), 0.62);
     }
   }
 
@@ -1220,7 +948,14 @@ export class Trail {
      arm of rock overhanging the bridge side, high above him, where his rope
      is tied. Its position is his feet; userData.tip is the rope's knot. */
   ropePillar(feet){
-    const g = new THREE.Group(), s = feet.x < 0 ? -1 : 1, H = feet.y + 80;
+    const g = new THREE.Group(), s = feet.x < 0 ? -1 : 1, H = feet.y + 80, real = West.thing('ropepillar', {rock: this.T.rockLit});
+    if(real){      // its arm reaches to -x: turned about for the left side
+      if(s < 0) real.rotation.y = Math.PI;
+      g.add(real);
+      const tip = g.userData.tip = new THREE.Object3D(); tip.position.set(-s * 2.6, 8.0, 0); g.add(tip);
+      g.position.copy(feet); this.scene.add(g);
+      return g;
+    }
     part(g, new THREE.CylinderGeometry(1.1, 1.5, H, 7), this.T.rockMat, 0, -H / 2 - 0.05, 0);
     // the spire behind him, and the overhang reaching out over the drop
     const reach = Math.max(1.5, (Math.abs(feet.x) - 1.2) / 2);
@@ -1267,28 +1002,22 @@ export class Trail {
     // the land going by
     this.groundTex.offset.y = this.dist / (1200 / 90);
     this.trailTex.offset.y = this.dist / (600 / 60);
-    const scroll = (st) => {
-      if(!st.g.visible) return;
-      for(const o of st.items){
-        let z = o.userData.z0 + this.dist;
-        z = st.FROM + ((z - st.FROM) % st.LEN + st.LEN) % st.LEN;
-        o.position.z = z;
-      }
-    };
-    for(const k in this.strips) scroll(this.strips[k]);
-    for(const k in this.walls) scroll(this.walls[k]);
-    if(this.ceiling.visible){ this.ceiling.material.map.offset.y = this.dist / 6; }
-    if(this.river.visible) this.river.position.z = -200 + (this.dist * 0.2) % 10;
-    // the mine's real lights ride along with the nearest lamps
-    if(this.strips.timbers.g.visible){
-      const lamps = this.strips.timbers.items.filter(o => o.userData.lamp && o.position.z > -40 && o.position.z < 30).sort((a, b) => Math.abs(a.position.z) - Math.abs(b.position.z));
-      this.mineLights.forEach((l, i) => {
-        const o = lamps[i];
-        if(!o){ l.intensity = 0; return; }
-        l.position.set(o.userData.lamp.position.x, 4.4, o.position.z);
-        l.intensity = 22 * (0.85 + 0.15 * Math.sin(t * 9 + i));
-      });
+    if(this.land) this.land.move(this.dist);
+    this.sky.place(this.cam);
+    this.sky.u.uDrift.value = t * 0.0004;
+    // the one lamp: whatever is loudest just now
+    const B = this.blast;
+    if(B.k > 2 || this.key !== 'mine'){ this.glow.position.copy(B.p); this.glow.color.set(0xff9a40); this.glow.intensity = B.k > 2 ? B.k : 0; }
+    else {
+      // in the mine, lanterns hang 20 m apart, left and right by turns (land.py)
+      const z = ((this.dist - 5) % 20 + 20) % 20, near = z > 10 ? z - 20 : z, left = ((Math.round((this.dist - 5 - near) / 20) % 2) + 2) % 2 === 0;
+      this.glow.position.set(left ? -3.2 : 3.2, 4.3, near); this.glow.color.set(0xffb878);
+      this.shine.forEach((sp, i) => { const m = i - 3, odd = ((m % 2) + 2) % 2; sp.position.set((left ? -3.75 : 3.75) * (odd ? -1 : 1), 4.63, near + m * 20 + 0.28); });
+      this.glow.intensity = 26 * (1 - Math.abs(near) / 14) * (0.92 + 0.08 * Math.sin(t * 9));
     }
+    const inMine = this.key === 'mine' && !!this.land;
+    for(const sp of this.shine) sp.visible = inMine;
+    West.setBoom(B.p, B.k > 2 ? B.k / 22 : 0);
 
     // the wagon and the team
     for(const w of this.wheels) w.rotation.x -= v * dt / w.userData.r;
@@ -1303,10 +1032,9 @@ export class Trail {
     this.wagon.position.y = v > 1 ? Math.sin(t * 13) * 0.015 : 0;
     this.wagon.rotation.z = v > 1 ? Math.sin(t * 2.3) * 0.006 : 0;
     // dust off the wheels and hooves
-    if(v > 1 && this.key !== 'gorge' && Math.random() < dt * 30){
-      const dc = this.key === 'mine' ? [0.25, 0.2, 0.15] : [0.9, 0.75, 0.55];
-      const x = (Math.random() < 0.5 ? -1 : 1) * (WAGON.hw + 0.1), z = Math.random() < 0.6 ? 2.4 : -6 + Math.random() * 3;
-      this.parts.emit(x, 0.15, z, (Math.random() - 0.5) * 0.6, 0.4 + Math.random() * 0.5, SPEED * 0.8, dc[0] * 0.35, dc[1] * 0.35, dc[2] * 0.35, 0.5, 1.4, 0.6, 2.5);
+    if(v > 1 && this.key !== 'gorge' && Math.random() < dt * 20){
+      const wheel = Math.random() < 0.6, x = (Math.random() < 0.5 ? -1 : 1) * (wheel ? WAGON.hw + 0.15 : 0.3 + Math.random()), z = wheel ? 2.6 : -5 - Math.random() * 3.4;
+      this.dust.puff(x, 0.15, z, (Math.random() - 0.5) * 0.7, 0.35 + Math.random() * 0.5, SPEED * 0.75, this.dustCol(), 0.7 + Math.random() * 0.6, 1.3, 0.30, 2.0);
     }
 
     // foes
@@ -1324,6 +1052,7 @@ export class Trail {
       for(const m of e.mesh.userData.flash || []) if(m.emissive) m.emissive.setRGB(e.flash * 1.5, e.flash * 0.9, e.flash * 0.4);
       this.animate(e, dt, t);
     }
+    this.shadows();
     // hats in the air
     for(let i = this.hats.length - 1; i >= 0; i--){
       const h = this.hats[i];
@@ -1358,28 +1087,29 @@ export class Trail {
       const half = -home.z * Math.tan(this.cam.fov * Math.PI / 360) * this.cam.aspect;
       const gx = Math.min(home.x, half * (this.weapon === 1 ? 0.45 : 0.6));
       this.gun.position.set(gx, home.y + this.recoil * 0.02 + this.spin * 0.05, home.z + this.recoil * 0.05);
-      this.gun.rotation.set(this.recoil * 0.4 + this.spin * 0.9, 0, this.spin * 0.6);
-      if(this.reload) this.gun.userData.cyl.rotation.y += dt * 20;
-      if(this.flashT > 0){ this.flashT -= dt; if(this.flashT <= 0){ this.muzzleFlash.visible = false; this.flashLight.intensity = 0; } }
+      this.gun.rotation.set(this.recoil * 0.4 + this.spin * 0.9, this.gunTurn || 0, this.spin * 0.6);
+      const G = this.gun.userData;
+      if(G.cyl){
+        if(G.hammer){ this.cylAt = this.reload ? (this.cylAt || 0) + dt * 20 : this.cylAt || 0; G.cyl.rotation.z = this.cylAt; G.hammer.rotation.x = Math.max(0, 1 - this.recoil * 1.6) * (this.recoil > 0 ? 0.55 : 0); }
+        else if(this.reload) G.cyl.rotation.y += dt * 20;
+      }
+      if(G.barrels) G.barrels.rotation.x = -this.spin * 0.75;      // broken open to load
+      if(this.flashT > 0){ this.flashT -= dt; if(this.flashT <= 0) this.muzzleFlash.visible = false; }
     }
-    this.blast.intensity *= Math.exp(-dt * 6);
+    this.blast.k *= Math.exp(-dt * 6);
     this.hurtT = Math.max(0, this.hurtT - dt);
     // the TV: over the wagon from behind, drifting a little
     if(this.tv){
-      this.cam.position.set(Math.sin(t * 0.1) * 1.5, 8.5 + Math.sin(t * 0.13) * 0.4, 12.5);
-      this.cam.lookAt(0, 1.6, -10);
+      if(this.key === 'mine'){      // under the roof, not through it
+        this.cam.position.set(Math.sin(t * 0.1) * 0.9, 5.0 + Math.sin(t * 0.13) * 0.2, 11.5);
+        this.cam.lookAt(0, 1.9, -8);
+      } else {
+        this.cam.position.set(Math.sin(t * 0.1) * 1.5, 8.5 + Math.sin(t * 0.13) * 0.4, 12.5);
+        this.cam.lookAt(0, 1.6, -10);
+      }
     }
     // the bits that fade
     for(const b of this.beams){ if(b.t > 0){ b.t -= dt; b.mat.uniforms.uAlpha.value = Math.max(0, b.t / b.life); b.place(this.cam); if(b.t <= 0) b.mesh.visible = false; } }
-    for(const s of this.smoke){
-      if(!s.visible) continue;
-      const u = s.userData; u.t += dt;
-      const k = u.t / u.life;
-      if(k >= 1){ s.visible = false; continue; }
-      s.position.addScaledVector(u.v, dt);
-      const sc = u.s0 * (0.6 + k * 1.4); s.scale.set(sc, sc, 1);
-      s.material.opacity = (1 - k) * 0.6;
-    }
     // pillars left behind by bandits who have jumped go by with the land
     for(let i = this.pillars.length - 1; i >= 0; i--){
       const p = this.pillars[i];
@@ -1387,8 +1117,30 @@ export class Trail {
       if(p.position.z > 60){ this.scene.remove(p); this.pillars.splice(i, 1); }
     }
     this.parts.update(dt);
+    this.dust.update(dt);
     this.adapt(dt);
-    if(this.composer) this.composer.render(); else this.renderer.render(this.scene, this.cam);
+    this.renderer.render(this.scene, this.cam);
+  }
+  dustCol(){ return this._dust && this._dustKey === this.key ? this._dust : (this._dustKey = this.key, this._dust = new THREE.Color(this.scene.fog.color).lerp(_white, this.key === 'mine' ? 0.05 : 0.12)); }
+  /* Soft shadows under everything that stands on the ground, leaning away
+     from the sun. The land's own are already in its picture. */
+  shadows(){
+    const B = this.blobs, S = this.sunDir, mine = this.key === 'mine', low = Math.max(0.35, S.y), ax = mine ? 0 : -S.x / low, az = mine ? 0 : -S.z / low, turn = Math.atan2(ax, az), reach = Math.min(1.6, Math.hypot(ax, az));
+    const put = (x, y, z, w, tall, face) => { if(face != null) B.add(x, y, z, w, tall, face); else B.add(x + ax * tall * 0.28, y, z + az * tall * 0.28, w, w + tall * 0.62 * reach, turn); };
+    B.start();
+    B.add(ax * 0.5, 0, 0.5 + az * 0.5, 4.2, 8.2, 0);
+    for(const h of this.team) B.add(h.position.x + ax * 0.45, 0, h.position.z + az * 0.45, 1.5, 3.0, 0);
+    for(const e of this.foes.values()){
+      const p = e.d;
+      if(e.type === 'rider' && e.st !== 'aboard') B.add(p.x + ax * 0.45, 0, p.z + az * 0.45, 1.5, 3.1, e.face);
+      else if(e.type === 'cart') put(p.x, 0, p.z, 1.7, 2.4, e.face);
+      else if(e.type === 'crate') put(p.x, 0, p.z, 1.3, 0.9);
+      else if(e.type === 'tumble') put(p.x, 0, p.z, 1.2, 0.9);
+      else if((e.type === 'bandit' || e.type === 'thrower') && p.y < 0.5) put(p.x, 0, p.z, 2.9, 1.5);
+      if(e.st === 'aboard') put(p.x, BED, p.z, 0.9, 0.5);
+    }
+    if(this.tv) for(const a of this.partners.values()) put(a.x, BED, a.z, 0.95, 0.4);
+    B.done(mine ? 0.55 : 0.5);
   }
 
   /* The real cowboys, once the bundle is in: each outlaw is dressed as one
@@ -1396,8 +1148,8 @@ export class Trail {
   dressFoe(e){
     const U = e.mesh.userData;
     if(!U.man) return;
-    makeCowboy({seed: e.id * 13 + 5, height: COWBOY_H}).then(c => {
-      if(!c || !this.foes.has(e.id)) return;
+    const c = makeCowboy({seed: e.id * 13 + 5, height: COWBOY_H, outlaw: true});
+    if(c){
       const man = U.man;
       man.visible = false;
       c.position.copy(man.position);
@@ -1407,31 +1159,31 @@ export class Trail {
       U.cb = c;
       U.hatColor = c.userData.hatColor;
       U.flash = c.userData.flash.concat(U.mount ? U.mount.userData.flash || [] : []);
-      if(e.type !== 'thrower'){ const gun = buildRevolver(1.1); gun.rotation.set(Math.PI / 2, 0, 0); holdInHand(c, gun, new THREE.Vector3(0, 0.05, 0)); }
+      if(e.type !== 'thrower'){ const gun = buildGun(0, 1.35); gun.rotation.set(Math.PI / 2, 0, 0); holdInHand(c, gun, new THREE.Vector3(0, 0.05, 0)); }
       else {
-        const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.24, 8), mat(0xc02018, 0.6));
+        const stick = West.thing('stick');
         holdInHand(c, stick, new THREE.Vector3(0, 0.1, 0));
       }
       // the glint of an aimed gun and the fuse follow the hand (handPos)
       for(const k of ['glint', 'fuse']) if(U[k]){ U[k].parent && U[k].parent.remove(U[k]); e.mesh.add(U[k]); }
-    });
+    }
   }
   dressPartner(a, color){
     const P = a.mesh.userData;
-    makeCowboy({seed: color * 31 + 7, height: COWBOY_H, jacket: new THREE.Color(COLORS[color] || '#fff').getHex()}).then(c => {
-      if(!c || !this.partners.has(color) || this.partners.get(color) !== a) return;
+    const c = makeCowboy({seed: color * 31 + 7, height: COWBOY_H, jacket: new THREE.Color(COLORS[color] || '#fff').multiplyScalar(0.85).getHex(), ghost: this.tv ? 0 : 0.42});
+    if(c){
       for(const ch of a.mesh.children) if(ch !== P.tag && ch !== P.sack) ch.visible = false;
       c.position.y = -SEAT + 0.02;
-      if(!this.tv) M.materials(c).forEach(mt => { mt.transparent = true; mt.opacity = 0.35; mt.depthWrite = false; });
+      if(!this.tv) P.sack.visible = false;
       a.mesh.add(c);
       a.cb = c;
       this.partnerGun(a);
-    });
+    }
   }
   partnerGun(a){
     if(!a.cb) return;
     if(a.gun && a.gun.parent) a.gun.parent.remove(a.gun);
-    a.gun = buildGun(a.w || 0, 1.1); a.gun.rotation.set(Math.PI / 2, 0, 0);
+    a.gun = buildGun(a.w || 0, 1.35); a.gun.rotation.set(Math.PI / 2, 0, 0);
     holdInHand(a.cb, a.gun, new THREE.Vector3(0, 0.05, 0));
   }
   cowboyPose(e, U, dt){
@@ -1464,7 +1216,9 @@ export class Trail {
         // cliff throwers): a rock pillar under him, so he is never seen in
         // mid-air - and never dangling below his rock when he ducks
         if(!U.column && e.d.y > 0.5 && this.key === 'gorge'){
-          U.column = part(e.mesh, new THREE.CylinderGeometry(1.5, 2.0, 90, 7), this.T.rockMat, 0, -45 - 0.2, 0.3);
+          U.column = West.thing('column', {rock: this.T.rockLit});
+          if(U.column){ U.column.position.set(0, -0.05, 0.3); e.mesh.add(U.column); }
+          else U.column = part(e.mesh, new THREE.CylinderGeometry(1.5, 2.0, 90, 7), this.T.rockMat, 0, -45 - 0.2, 0.3);
         }
         const up = e.st === 'up' ? 1 : 0;
         e.rise += (up - e.rise) * Math.min(1, dt * 9);
@@ -1480,7 +1234,7 @@ export class Trail {
       }
       case 'rider': case 'cart': {
         if(e.type === 'rider'){ if(U.mount.userData.mixer) U.mount.userData.mixer.update(dt); else gallop(U.mount, t + e.ph, 1); }
-        else for(const w of U.mount.userData.wheels) w.rotation.y += dt * 10;
+        else for(const w of U.mount.userData.wheels){ if(w.userData.spinX) w.rotation.x -= dt * 10; else w.rotation.y += dt * 10; }
         const aiming = e.st === 'aim';
         U.arms[1].rotation.x = aiming ? -1.5 : -0.3;
         U.glint.visible = aiming && e.aux > 0.35;
@@ -1557,10 +1311,14 @@ export class Trail {
         e.mesh.rotation.z = Math.sin(t * 0.7) * 0.05 + (e.torn || 0) * 0.08;
         U.envelope.scale.set(1, 1 - (e.torn || 0) * 0.07, 1);
         U.baron.rotation.y = Math.sin(t * 0.8) * 0.8;
+        if(U.cbBaron) U.cbBaron.userData.update(dt);
         break;
       }
       case 'crate': U.beacon.material.opacity = 0.5 + 0.5 * Math.sin(t * 5); break;
-      case 'tumble': e.mesh.rotation.y = 0; e.mesh.rotation.z = -t * 4 * e.side; break;
+      case 'tumble':
+        if(U.roll){ e.mesh.rotation.y = 0; U.roll.rotation.z = -t * 4 * e.side; U.roll.position.y = 0.55 + Math.abs(Math.sin(t * 3.1 + e.ph)) * 0.3; }
+        else { e.mesh.rotation.y = 0; e.mesh.rotation.z = -t * 4 * e.side; }
+        break;
     }
   }
 

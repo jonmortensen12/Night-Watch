@@ -57,8 +57,8 @@ for(const [name, [qs, kind]] of Object.entries(SHOTS)){
   p.on('console', m => { if(m.type() === 'error') errors.push(name + ': ' + m.text()); });
   await p.setViewportSize(kind === 'tv' || kind === 'wide' ? {width: 1280, height: 720} : {width: 390, height: 780});
   await p.goto(BASE + 'tools/wagongallery.html?' + qs);
-  await until(p, () => window.ready);
-  await wait(3500);
+  if(!await until(p, () => window.ready && window.TRAIL.land)) errors.push(name + ': the land never came');
+  await wait(2500);
   await p.screenshot({path: join(ROOT, `shots/wagon-${name}.png`)});
   console.log('  shots/wagon-' + name + '.png');
   await p.close();

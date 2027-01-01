@@ -23,6 +23,7 @@ Fire-Stick-bound), a full working game. Working title.
 | `web/space/`, `web/bunker/` | Each game's own link. A phone goes to `play.html?game=…`, a big screen to `tv.html?game=…` (`?tv=1` makes a phone or tablet the TV). |
 | `web/party.html`, `web/gameday/` | The Game Day party printout: one QR code to `/gameday/?party=NAME`, which opens the Game Day Bunker in a fixed room with no codes and no markers. See "The party link" below. |
 | `web/wsim.js`, `web/trail.js`, `web/wagon-phone.js`, `web/wagon-tv.js`, `web/wagon/` | The Wagon (cowboy game): its simulation, its renderer, its phone controls and TV view, its link. See "The Wagon" below. |
+| `web/west.js`, `web/cowboys.js`, `web/wagon/` (`west.glb`, `land/`, `light/`, `tex/`), `tools/west/` | What the Wagon looks like: made in Blender, drawn cheaply. See "How the West is made". |
 | `web/models/models.glb`, `models-src/`, `tools/bundle-models.mjs`, `web/models.js`, `web/cowboys.js`, `web/lib/loaders/`, `web/lib/utils/` | Quaternius's CC0 low-poly models, bundled into one file, and the loader; the cowboys. The Wagon's horses, revolver, cacti, rocks, dead trees, bones, crates and barrels. `ASSETS.md` lists every free pack the owner has in Google Drive and how to get the files. |
 | `web/tv.html` | The TV. Hosts the room (or, with `?watch=CODE`, watches a phone's game), draws the battle, plays the music. `?game=` fixes the game. |
 | `web/play.html` | The phone. Joins a room, or hosts one itself ("START A GAME ON THIS PHONE"). `?game=` fixes the game. |
@@ -592,36 +593,80 @@ and from the TV, the outlaws lined up and the Baron in
 `shots/wagon-*.png` (`tools/wagongallery.html` runs the simulation in the
 page, no host).
 
-**Real models** (2026-11-19, from the owner's free-asset packs - see
-`ASSETS.md`; all Quaternius, CC0). **One file**: `web/models/models.glb`
-(~3.3 MB), built by `node tools/bundle-models.mjs` from the sources in
-`models-src/` (not uploaded): each source file becomes a scene named after
-it, its animations become `<Model>|<Clip>`. One request for the lot (static
-files cost nothing on Cloudflare either way; the bundle is for phones on
-slow data). `models.js` loads it in the background and hands out clones
-(`SkeletonUtils` for animated ones); `trail.js` draws its own stand-ins
-first and swaps the real ones in, so nothing waits and a missing file just
-looks plainer. **Add a model**: put its .glb/.gltf in `models-src/`, run
-the script, use it by file name.
+**How the West is made** (2027-01-01: "use blender and my free asset
+repository to give the cowboy wagon ride game a visual overhaul ... but
+don't let framerate suffer or my devices overheat"). Everything in the
+Wagon now comes out of Blender, by scripts in `tools/west/`; nothing in
+`web/wagon/` is edited by hand.
 
-In the Wagon: the team's and the riders' horses (Gallop / Walk / Idle by
-the wagon's speed; models face +z in the file, so turned round), the
-revolvers, cacti, sandstone-tinted rocks (cover rocks stretched to 2.1 x
-1.45 m), sage, dead trees, bones and skulls, crates and barrels - and
-**the people**: every outlaw, rider, mine-cart bandit and rope bandit, and
-every player on the wagon, is a Quaternius cowboy (`web/cowboys.js`:
-Cowboy_Hair, given a hat, and Cowboy_Female). Each is dressed from palettes
-(jacket, shirt, bandana, hat, trousers, hair, skin - the file's own skin
-is near black), seeded by id so a gang never looks like clones; a player's
-jacket is their colour. Animations: Idle, Punch (a brawl aboard, a
-dynamite throw), Jump (the rope swing), SitDown held at its last frame
-(riders, carts, players). Poses no clip has are bone overrides after the
-mixer: the gun arm forward (`UpperArmR` x 1.45, less the aim's pitch),
-both hands up on the rope (`UpperArmL/R` y +-2.9). Bone names come back
-from the bundle with a number on the end (UpperArmL1): `cowboys.js` strips
-it. Still home-made: vultures, bats, the balloon. `tools/cowboys.html?p=
-SitDown|once|UpperArmR:1.4:0:0,...` shows poses side by side;
-`tools/modelgallery.html?m=Horse:1.7&rot=3.14` any model, with -z marked.
+- **The land is not lit by the phone.** Each stage is one piece of land
+  that joins up with itself (120 m; the mine 40 m). Cycles works out its sun,
+  shade and bounced light once, into a picture (`web/wagon/light/STAGE.webp`)
+  for the ground and walls and into the corners' colours (as square roots)
+  for boulders, plants and timber. `west.js` draws it with unlit materials:
+  baked light x a grain picture (`tex/sand|rock|wood.webp`, evened out to an
+  average of a half, so the land's own colour shows).
+- **One lamp.** Only what moves is lit as it goes: a sun, the sky, and ONE
+  point light (`trail.js` `this.glow`: a blast, or the nearest mine lantern).
+  There used to be seven and a spotlight, all at zero most of the time, and
+  every pixel paid for all of them. Never add a second; use a glow sprite.
+- **No bloom** in this game: glows are sprites, edges are the screen's own
+  anti-aliasing. Smoke and dust are one draw (`Dust`), shadows under things
+  one draw (`Blobs`).
+- **Few draws.** `slice()` cuts the land into 40 m lengths so the ones out of
+  sight are skipped; grass and sage (`small`) only show near by. A person or
+  a horse is one mesh and one draw: a corner's colour holds its shade and
+  *which part it is*, and `personMat` looks that part up in the person's own
+  palette of 16. `hide` folds a part away (a shot-off hat, a player's
+  missing bandana, harness or saddle).
+- **The sun must agree**: `SETS` in `west.js` and `P` in `land.py` each hold
+  a stage's sun direction. Change one, change both, and bake again.
+- At dusk (second lap) the baked light is dimmed and reddened (`landTint`);
+  its shadows stay where they were.
+- The rim is level at `walls + 0.4` because the sim stands bandits there.
+  Nothing tall goes between 4 and 11 m from the trail, where riders ride and
+  bandits hide.
+- On the TV the mine is seen from inside the tunnel, lower than elsewhere.
+
+People and horses are still Quaternius's (FreeAssets), dressed by
+`people.py`: hats, bandanas and cartridge belts for outlaws, gun belts,
+boots, gloves; saddles for riders, harness for the team. The Baron is his
+OldClassy_Male. Animations kept: Idle, Punch, Jump, SitDown; the horse's
+Idle, Walk, Gallop. Poses no clip has are bone overrides after the mixer
+(`cowboys.js`). A player's colour is on their shirt, scarf and hatband.
+
+**What it costs**: 58-122 draws (it was 200-770) and 90,000-155,000
+triangles (it was 70,000-145,000). Drawn in software at a phone's 1.5x with
+everything on, a phone's frame takes 12-23% less time than before; the TV's
+is 9-19% less on four stages and 3-18% more on the flats and the gorge. Not yet timed
+on a real phone. `tools/west/cost.mjs` holds the budget.
+
+**Loading**: `west.glb` (1.2 MB) and the first stage, then the other stages
+one at a time in the background. Until then, and if a file never comes,
+`trail.js` draws its plain home-made figures on a plain desert.
+
+**Building it again** (about 15 minutes on 4 cores, nearly all of it light):
+
+    python3 -m venv ENV && ENV/bin/pip install bpy pillow numpy scipy pyoidn
+    cd tools/west
+    python3 fetch.py PH                                  # Poly Haven, ~15 MB, not kept here
+    python textures.py PH FREEASSETS ../../web/wagon/tex
+    python bits.py ../../web/wagon/tex                   # metal and wood reflections, the WANTED bill
+    python sky.py PH ../../web/wagon/tex --clouds --far flats,canyon,gulch,gorge,pass
+    python land.py STAGE PH FREEASSETS OUT --samples 64  # each stage, 2-4 min; --look for quick pictures
+    python people.py FREEASSETS OUT NAME                 # Cowboy_Male Cowboy_Female Cowboy_Hair Baron Horse
+    python props.py OUT                                  # wagon, guns, birds, balloon ... (seconds; --look NAME,..)
+    python pack_light.py OUT ../../web/wagon/light flats canyon gulch mine gorge pass
+    cd ../.. && npm install && node tools/west/pack.mjs OUT
+
+(`python` is ENV's.) Traps met on the way: light is baked on the side a face
+points to, so a wall facing away comes out black (`facing()` checks); things
+built of boards that touch bake black at the corners, so `props.py` works
+out its own soft shade; Blender's "recalculate normals" turns loose faces
+over at random.
+
+The older bundle (`web/models/models.glb`, `models-src/`, `models.js`,
+`tools/bundle-models.mjs`) is no longer used by any game.
 
 **Nothing hanging by the neck** (asked 2026-11-19): swinging in on ropes is
 fun and stays, but no gallows, no noose, no imagery of anybody hanging by

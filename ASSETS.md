@@ -117,3 +117,14 @@ CactusFlowers, Rock_1-7 (+Moss/Snow), Bush, CommonTree/Birch/Pine/Willow
 - **Space:** Spacesuit (Modular Men), SciFi (Modular Women); the mirror has
   `ultimate_space_pack`, `spaceships_pack`, `modular_sci_fi`.
 - **Game Day:** Casual / Soldier characters as players.
+
+## What the Wagon uses (2027-01-01)
+
+Built by `tools/west/` into `web/wagon/`. All CC0.
+- **Quaternius, from jonmortensen12/FreeAssets**: Cowboy_Male, Cowboy_Female,
+  Cowboy_Hair, OldClassy_Male (the Baron), Horse, DeadTree_4, 6, 9, 10.
+- **Poly Haven** (fetched by `fetch.py`): cliff_side, gravelly_sand and
+  weathered_planks for the grain, kloofendal_48d_partly_cloudy_puresky for
+  the clouds.
+- Everything else (canyons, mesas, cacti, wagon, guns, hands, birds, balloon,
+  mine cart) is modelled by the scripts.

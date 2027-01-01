@@ -26,7 +26,9 @@ node netcheck.mjs    # the TV and phones in Chromium over ?local=1: space, a pho
 node markcheck.mjs   # printed markers with a pretend camera: Bunker walking a drawn boundary, Space facing the same way
 node partycheck.mjs  # the Game Day party link: first in hosts, the rest join, a TV hosts or watches
 node hauntcheck.mjs  # the shelved Haunted House (and the print page) with a pretend camera
-node tools/bundle-models.mjs   # rebuild web/models/models.glb after adding a model to models-src/
+node tools/wagonshots.mjs [names]   # pictures of every Wagon stage in shots/; after changing how it looks
+node tools/west/cost.mjs       # what a Wagon frame costs, a stage: draws, triangles (fails over budget)
+node tools/west/pack.mjs OUT   # re-pack the Wagon's land, props and people after re-making them in Blender (HANDOFF.md)
 node tools/art.mjs   # redraw the icons and link preview after changing how ships or the sky look
 python3 tools/samples.py && python3 tools/music.py   # re-render web/music/ after changing a piece
 ```
