@@ -24,7 +24,9 @@ Fire-Stick-bound), a full working game. Working title.
 | `web/party.html`, `web/gameday/` | The Game Day party printout: one QR code to `/gameday/?party=NAME`, which opens the Game Day Bunker in a fixed room with no codes and no markers. See "The party link" below. |
 | `web/wsim.js`, `web/trail.js`, `web/wagon-phone.js`, `web/wagon-tv.js`, `web/wagon/` | The Wagon (cowboy game): its simulation, its renderer, its phone controls and TV view, its link. See "The Wagon" below. |
 | `web/west.js`, `web/cowboys.js`, `web/wagon/` (`west.glb`, `land/`, `light/`, `tex/`), `tools/west/` | What the Wagon looks like: made in Blender, drawn cheaply. See "How the West is made". |
-| `web/models/models.glb`, `models-src/`, `tools/bundle-models.mjs`, `web/models.js`, `web/cowboys.js`, `web/lib/loaders/`, `web/lib/utils/` | Quaternius's CC0 low-poly models, bundled into one file, and the loader; the cowboys. The Wagon's horses, revolver, cacti, rocks, dead trees, bones, crates and barrels. `ASSETS.md` lists every free pack the owner has in Google Drive and how to get the files. |
+| `web/models/models.glb`, `models-src/`, `tools/bundle-models.mjs`, `web/models.js` | The Wagon's first set of models. Not used by any game since 2027-01-01. |
+| `web/lib/loaders/`, `web/lib/utils/`, `web/lib/meshopt_decoder.js` | three.js's model loader and what it needs. |
+| `ASSETS.md` | Every free pack the owner has, how to get the files, and what the Wagon uses. |
 | `web/tv.html` | The TV. Hosts the room (or, with `?watch=CODE`, watches a phone's game), draws the battle, plays the music. `?game=` fixes the game. |
 | `web/play.html` | The phone. Joins a room, or hosts one itself ("START A GAME ON THIS PHONE"). `?game=` fixes the game. |
 | `web/markers/` | Printed markers, an option in both games: `kit.js` (the phone side), `markers.js` (find them), `room.js` (the survey, the boundary, finding yourself), `print.html`, `simcam.js` (a pretend camera for the checks). See "Printed markers" below. |
